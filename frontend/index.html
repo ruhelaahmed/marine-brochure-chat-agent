@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Boat Chatbot</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f4f4f4; margin: 0; }
+    .container { max-width: 600px; margin: 40px auto; background: #fff; border-radius: 8px; box-shadow: 0 2px 8px #0001; padding: 24px; }
+    h1 { text-align: center; color: #1a4a7a; }
+    #chat { height: 400px; overflow-y: auto; border: 1px solid #ddd; border-radius: 6px; padding: 12px; background: #fafbfc; margin-bottom: 16px; }
+    .msg { margin: 8px 0; }
+    .user { color: #1a4a7a; font-weight: bold; }
+    .bot { color: #388e3c; }
+    #input-area { display: flex; gap: 8px; }
+    #user_input { flex: 1; padding: 8px; border-radius: 4px; border: 1px solid #bbb; }
+    #send { padding: 8px 16px; border: none; background: #1a4a7a; color: #fff; border-radius: 4px; cursor: pointer; }
+    #send:disabled { background: #aaa; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Boat Chatbot</h1>
+    <div id="chat"></div>
+    <form id="input-area">
+      <input type="text" id="user_input" placeholder="Type your message..." autocomplete="off" required />
+      <button type="submit" id="send">Send</button>
+    </form>
+  </div>
+  <script>
+    const chat = document.getElementById('chat');
+    const form = document.getElementById('input-area');
+    const input = document.getElementById('user_input');
+    const session_id = 'frontend_user';
+
+    function appendMessage(sender, text) {
+      const div = document.createElement('div');
+      div.className = 'msg ' + sender;
+      div.innerHTML = `<span class="${sender}">${sender === 'user' ? 'You' : 'Bot'}:</span> ${text}`;
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const userMsg = input.value.trim();
+      if (!userMsg) return;
+      appendMessage('user', userMsg);
+      input.value = '';
+      appendMessage('bot', '<em>...</em>');
+
+      try {
+        const response = await fetch('/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ session_id, user_input: userMsg })
+        });
+
+        // Handle downloadable file responses (Excel, PDF, etc.)
+        const contentDisposition = response.headers.get('content-disposition');
+        const contentType = response.headers.get('content-type');
+        // Handle downloadable file responses (Excel, PDF, etc.)
+        if (
+          (contentDisposition && contentDisposition.includes('attachment')) ||
+          (contentType && (
+            contentType.includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') ||
+            contentType.includes('application/pdf') ||
+            contentType.includes('application/octet-stream')
+          ))
+        ) {
+          // Download file
+          let filename = 'download';
+          if (contentDisposition) {
+            const filenameMatch = contentDisposition.match(/filename="?([^"]+)"?/);
+            if (filenameMatch) filename = filenameMatch[1];
+          } else if (contentType.includes('pdf')) {
+            filename = 'brochure.pdf';
+          } else if (contentType.includes('sheet')) {
+            filename = 'report.xlsx';
+          }
+          const blob = await response.blob();
+          const url = window.URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          setTimeout(() => {
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+          }, 100);
+          chat.lastChild.innerHTML = `<span class="bot">Bot:</span> <a href="${url}" download="${filename}">Download: ${filename}</a>`;
+        } else if (response.body && contentType === 'text/plain') {
+          // Try to handle streaming response
+          const reader = response.body.getReader();
+          let botMsg = '';
+          let done = false;
+          while (!done) {
+            const { value, done: doneReading } = await reader.read();
+            done = doneReading;
+            if (value) {
+              const chunk = new TextDecoder().decode(value);
+              botMsg += chunk;
+              // Render URLs as clickable links
+              chat.lastChild.innerHTML = `<span class="bot">Bot:</span> ${botMsg.replace(/https?:\/\/[^\s]+/g, url => `<a href="${url}" target="_blank">${url}</a>`)}`;
+              chat.scrollTop = chat.scrollHeight;
+            }
+          }
+        } else {
+          // Fallback for JSON or non-streaming
+          if (contentType && contentType.includes('application/json')) {
+            const data = await response.json();
+            let msg = data.Response || data.Error || JSON.stringify(data);
+            // Render URLs as clickable links
+            msg = msg.replace(/https?:\/\/[^\s]+/g, url => `<a href="${url}" target="_blank">${url}</a>`);
+            chat.lastChild.innerHTML = `<span class="bot">Bot:</span> ${msg}`;
+          } else {
+            const text = await response.text();
+            // Render URLs as clickable links
+            chat.lastChild.innerHTML = `<span class="bot">Bot:</span> ${text.replace(/https?:\/\/[^\s]+/g, url => `<a href="${url}" target="_blank">${url}</a>`)}`;
+          }
+        }
+      } catch (err) {
+        chat.lastChild.innerHTML = `<span class="bot">Bot:</span> <span style="color:red;">Error: ${err.message}</span>`;
+      }
+    });
+  </script>
+</body>
+</html>
